@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.api.deps import DB, CurrentUser, require_permission
 from app.core.config import settings
@@ -36,7 +36,7 @@ async def ensure_resource_access(db: DB, user: User, resource: Resource) -> None
     if "student" not in {role.code for role in user.roles}:
         return
     profile = await db.scalar(select(StudentProfile).where(StudentProfile.user_id == user.id))
-    if not profile or profile.level != resource.level:
+    if not profile or profile.level.strip().casefold() != resource.level.strip().casefold():
         raise HTTPException(status_code=404, detail="Resource not found")
 
 
@@ -99,9 +99,9 @@ async def list_resources(
         profile = await db.scalar(select(StudentProfile).where(StudentProfile.user_id == current_user.id))
         if not profile:
             return []
-        query = query.where(Resource.level == profile.level)
+        query = query.where(func.lower(func.trim(Resource.level)) == profile.level.strip().casefold())
     elif level:
-        query = query.where(Resource.level == level)
+        query = query.where(func.lower(func.trim(Resource.level)) == level.strip().casefold())
     if q:
         search = f"%{q.strip()}%"
         query = query.where(or_(Resource.title.ilike(search), Resource.subject.ilike(search), Resource.chapter.ilike(search)))
@@ -110,7 +110,7 @@ async def list_resources(
     if chapter:
         query = query.where(Resource.chapter == chapter)
     if resource_type:
-        query = query.where(Resource.resource_type == resource_type)
+        query = query.where(func.lower(func.trim(Resource.resource_type)) == resource_type.strip().casefold())
     resources = list((await db.scalars(query)).all())
     bookmark_ids, completed_ids = await user_resource_state(db, current_user, [resource.id for resource in resources])
     return [to_response(resource, bookmark_ids, completed_ids) for resource in resources]
@@ -156,7 +156,13 @@ async def create_resource(
     db: DB,
     current_user: User = ContentPublisher,
 ) -> ResourceResponse:
-    resource = Resource(**payload.model_dump(), created_by=current_user.id)
+    data = payload.model_dump()
+    for key in ("title", "level", "subject", "resource_type"):
+        data[key] = data[key].strip()
+    for key in ("description", "group_name", "chapter", "attempt", "source"):
+        if data.get(key):
+            data[key] = data[key].strip()
+    resource = Resource(**data, created_by=current_user.id)
     db.add(resource)
     await db.flush()
     await record_audit(
@@ -204,15 +210,15 @@ async def upload_resource(
 
     resource = Resource(
         title=title.strip(),
-        description=description,
-        level=level,
-        group_name=group_name,
-        subject=subject,
-        chapter=chapter,
-        resource_type=resource_type,
-        attempt=attempt,
+        description=description.strip() if description else None,
+        level=level.strip(),
+        group_name=group_name.strip() if group_name else None,
+        subject=subject.strip(),
+        chapter=chapter.strip() if chapter else None,
+        resource_type=resource_type.strip(),
+        attempt=attempt.strip() if attempt else None,
         year=year,
-        source=source,
+        source=source.strip() if source else None,
         official_icai=official_icai,
         created_by=current_user.id,
         file_name=Path(file.filename or "").name if file else None,

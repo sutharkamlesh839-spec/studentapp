@@ -95,10 +95,13 @@ function ResourceWorkspace({ view = "resources" }: { view?: "resources" | "past-
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<ResourceItem[]>("/api/v1/resources").then(setResources).catch(() => setResources([])).finally(() => setLoading(false));
+    apiFetch<ResourceItem[]>("/api/v1/resources")
+      .then(setResources)
+      .catch((error) => { setResources([]); setNotice(error instanceof ApiError ? error.message : "Could not load study resources."); })
+      .finally(() => setLoading(false));
   }, []);
 
-  const types = ["All", ...Array.from(new Set(resources.map((resource) => resource.resource_type)))];
+  const types = ["All", ...Array.from(new Set(["Notes", ...resources.map((resource) => resource.resource_type)]))];
   const subjects = ["All", ...Array.from(new Set(resources.map((resource) => resource.subject)))];
   const chapters = ["All", ...Array.from(new Set(resources.filter((resource) => subject === "All" || resource.subject === subject).map((resource) => resource.chapter).filter((value): value is string => Boolean(value))))];
   const scopedResources = view === "past-papers" ? resources.filter((resource) => /PYQ|past|paper/i.test(`${resource.resource_type} ${resource.title}`)) : view === "library" ? resources.filter((resource) => resource.bookmarked) : resources;
